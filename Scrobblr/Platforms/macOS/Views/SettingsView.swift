@@ -62,6 +62,8 @@ struct SettingsView: View {
 private struct GeneralSettingsView: View {
     @Bindable var settings: Settings
     let updater: SparkleUpdater
+    @AppStorage("menuBarShowArtist") private var menuBarShowArtist = true
+    @AppStorage("menuBarDisplay") private var menuBarDisplay = MenuBarDisplay.icon
     @State private var login = LoginItemController()
 
     var body: some View {
@@ -80,8 +82,20 @@ private struct GeneralSettingsView: View {
                 Text("Start Scrobblrr automatically when you log in.")
             }
 
-            Section {
-                Toggle("Show current track in the menu", isOn: $settings.showNowPlayingInMenu)
+            Section("Menu bar") {
+                Picker("Display", selection: $menuBarDisplay) {
+                    Text("Icon").tag(MenuBarDisplay.icon)
+                    Text("Artwork and title").tag(MenuBarDisplay.nowPlaying)
+                    Text("Title only").tag(MenuBarDisplay.titleOnly)
+                    Text("Hidden").tag(MenuBarDisplay.hidden)
+                }
+                .pickerStyle(.menu)
+                if menuBarDisplay == .nowPlaying {
+                    Toggle("Show artist", isOn: $menuBarShowArtist)
+                }
+                if menuBarDisplay != .hidden {
+                    Toggle("Show current track in the menu", isOn: $settings.showNowPlayingInMenu)
+                }
             }
 
             Section {
