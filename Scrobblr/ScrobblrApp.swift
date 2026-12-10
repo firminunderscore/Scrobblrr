@@ -15,6 +15,10 @@ import Sentry
     @State private var model: MediaModel
     @State private var webAuth = WebAuthCoordinator()
     #if os(macOS)
+    @AppStorage("menuBarShowArtist") private var menuBarShowArtist = true
+    @AppStorage("menuBarDisplay") private var menuBarDisplay = MenuBarDisplay.icon
+    @State private var menuBar = MenuBarController()
+    @Environment(\.openSettings) private var openSettings
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var updater = SparkleUpdater()
     @Environment(\.openWindow) private var openWindow
@@ -71,10 +75,22 @@ import Sentry
         #if os(macOS)
         Window("Scrobblrr", id: idOfMainWindow) {
             RootView(manager: manager, settings: settings, updater: updater)
+                .toolbar {
+                    SettingsLink { Label("Settings…", systemImage: "gearshape") }
+                }
         }
-        .defaultLaunchBehavior(.suppressed)
-        .onChange(of: idOfMainWindow, initial: true) {
+        .defaultLaunchBehavior(menuBarDisplay == .hidden ? .presented : .suppressed)
+        .onChange(of: menuBarPresentation, initial: true) {
             appDelegate.openMainWindow = showMainWindow
+            menuBar.update(menuBarPresentation) {
+                NSHostingMenu(rootView: StatusMenu(
+                    manager: manager, settings: settings, updater: updater, webAuth: webAuth,
+                    showMainWindow: showMainWindow, showSettings: {
+                        openSettings()
+                        NSApp.activate(ignoringOtherApps: true)
+                    }
+                ))
+            }
         }
         .modelContainer(modelContainer)
         #else
@@ -90,64 +106,6 @@ import Sentry
         #endif
 
         #if os(macOS)
-        MenuBarExtra(
-            "Scrobblrr",
-            systemImage: (manager.displayInfo != nil) ? "music.note" : "music.note.slash"
-        ) {
-            let scrobbler = manager.lastFM
-            if scrobbler.isAuthenticated {
-                Text("Signed in as \(scrobbler.username ?? "—")")
-            } else {
-                Button("Sign In to Last.fm…") {
-                    Task { await webAuth.signIn(scrobbler) }
-                }
-            }
-            Divider()
-
-            if settings.showNowPlayingInMenu {
-                if let device = manager.displayDeviceName {
-                    Text("\(manager.displayInfo?.displayName ?? "No playback detected") · \(manager.displayInfo?.isPlaying == false ? "Paused on \(device)" : device)")
-                } else {
-                    Text(manager.displayInfo?.displayName ?? "No playback detected")
-                }
-                if settings.discordPresenceEnabled {
-                    discordStatusLabel
-                }
-                Divider()
-            }
-
-            if manager.queue.pendingCount > 0 || !manager.queue.pendingLoves.isEmpty {
-                Text(PendingScrobblesBanner.title(for: manager.queue))
-                if manager.queue.isFailing { Text("Can't reach Last.fm, retrying") }
-                Button("Retry Now", systemImage: "arrow.clockwise") { manager.queue.retryNow() }
-                Divider()
-            }
-
-            if scrobbler.isAuthenticated, let track = manager.displayInfo {
-                let loved = manager.isLoved(track)
-                Button(loved ? "Unlove This Track" : "Love This Track", systemImage: loved ? "heart.slash" : "heart") {
-                    Task { try? await manager.setLoved(!loved, artist: track.artist, track: track.title) }
-                }
-                Divider()
-            }
-
-            Button("Open Scrobblrr") {
-                showMainWindow()
-            }
-
-            Button("Check for Updates…") {
-                updater.checkForUpdates()
-            }
-            .disabled(!updater.canCheckForUpdates)
-
-            SettingsLink {
-                Text("Settings…")
-            }
-            Button("Quit") {
-                NSApplication.shared.terminate(nil)
-            }
-        }
-
         SwiftUI.Settings {
             SettingsView(settings: settings, scrobbler: manager.lastFM, updater: updater, onSignOut: { manager.signOut() })
                 .modelContainer(modelContainer)
@@ -163,6 +121,85 @@ import Sentry
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    private var menuBarPresentation: MenuBarPresentation {
+        switch menuBarDisplay {
+        case .hidden: return .hidden
+        case .nowPlaying:
+            if let track = manager.displayInfo {
+                return .track(title: track.title, artist: menuBarShowArtist ? track.artist : "", artwork: manager.displayCoverURL)
+            }
+            return .icon(hasTrack: false)
+        case .titleOnly:
+            if let track = manager.displayInfo { return .titleOnly(track.title) }
+            return .icon(hasTrack: false)
+        case .icon: return .icon(hasTrack: manager.displayInfo != nil)
+        }
+    }
+    #endif
+}
+
+#if os(macOS)
+private struct StatusMenu: View {
+    let manager: ScrobblerManager
+    let settings: Settings
+    let updater: SparkleUpdater
+    let webAuth: WebAuthCoordinator
+    let showMainWindow: () -> Void
+    let showSettings: () -> Void
+
+    var body: some View {
+        let scrobbler = manager.lastFM
+        if scrobbler.isAuthenticated {
+            Text("Signed in as \(scrobbler.username ?? "—")")
+        } else {
+            Button("Sign In to Last.fm…") {
+                Task { await webAuth.signIn(scrobbler) }
+            }
+        }
+        Divider()
+
+        if settings.showNowPlayingInMenu {
+            if let device = manager.displayDeviceName {
+                Text("\(manager.displayInfo?.displayName ?? "No playback detected") · \(manager.displayInfo?.isPlaying == false ? "Paused on \(device)" : device)")
+            } else {
+                Text(manager.displayInfo?.displayName ?? "No playback detected")
+            }
+            if settings.discordPresenceEnabled {
+                discordStatusLabel
+            }
+            Divider()
+        }
+
+        if manager.queue.pendingCount > 0 || !manager.queue.pendingLoves.isEmpty {
+            Text(PendingScrobblesBanner.title(for: manager.queue))
+            if manager.queue.isFailing { Text("Can't reach Last.fm, retrying") }
+            Button("Retry Now", systemImage: "arrow.clockwise") { manager.queue.retryNow() }
+            Divider()
+        }
+
+        if scrobbler.isAuthenticated, let track = manager.displayInfo {
+            let loved = manager.isLoved(track)
+            Button(loved ? "Unlove This Track" : "Love This Track", systemImage: loved ? "heart.slash" : "heart") {
+                Task { try? await manager.setLoved(!loved, artist: track.artist, track: track.title) }
+            }
+            Divider()
+        }
+
+        Button("Open Scrobblrr") {
+            showMainWindow()
+        }
+
+        Button("Check for Updates…") {
+            updater.checkForUpdates()
+        }
+        .disabled(!updater.canCheckForUpdates)
+
+        Button("Settings…", action: showSettings)
+        Button("Quit") {
+            NSApplication.shared.terminate(nil)
+        }
+    }
+
     @ViewBuilder
     private var discordStatusLabel: some View {
         switch manager.discordPresence.status {
@@ -176,10 +213,8 @@ import Sentry
             Label("Discord: \(message)", systemImage: "exclamationmark.circle.fill")
         }
     }
-    #endif
 }
 
-#if os(macOS)
 private final class AppDelegate: NSObject, NSApplicationDelegate {
     var openMainWindow: (() -> Void)?
 
