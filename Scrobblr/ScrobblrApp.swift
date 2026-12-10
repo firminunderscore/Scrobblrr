@@ -15,6 +15,7 @@ import Sentry
     @State private var model: MediaModel
     @State private var webAuth = WebAuthCoordinator()
     #if os(macOS)
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var updater = SparkleUpdater()
     @Environment(\.openWindow) private var openWindow
     #endif
@@ -67,22 +68,26 @@ import Sentry
     }
 
     var body: some Scene {
-        WindowGroup(id: "main") {
-            #if os(macOS)
+        #if os(macOS)
+        Window("Scrobblrr", id: idOfMainWindow) {
             RootView(manager: manager, settings: settings, updater: updater)
-            #else
+        }
+        .defaultLaunchBehavior(.suppressed)
+        .onChange(of: idOfMainWindow, initial: true) {
+            appDelegate.openMainWindow = showMainWindow
+        }
+        .modelContainer(modelContainer)
+        #else
+        WindowGroup(id: "main") {
             RootView(manager: manager, settings: settings, model: model)
                 .task { if !TestPlayback.isEnabled { await model.start() } }
                 // reloads from the foreground skip the widget budget, which background reloads use up
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active, !TestPlayback.isEnabled { WidgetSync.update(username: manager.lastFM.username) }
                 }
-            #endif
         }
-        #if os(macOS)
-        .defaultLaunchBehavior(.suppressed)
-        #endif
         .modelContainer(modelContainer)
+        #endif
 
         #if os(macOS)
         MenuBarExtra(
@@ -127,8 +132,7 @@ import Sentry
             }
 
             Button("Open Scrobblrr") {
-                openWindow(id: "main")
-                NSApp.activate(ignoringOtherApps: true)
+                showMainWindow()
             }
 
             Button("Check for Updates…") {
@@ -152,6 +156,13 @@ import Sentry
     }
 
     #if os(macOS)
+    private let idOfMainWindow = "main"
+
+    private func showMainWindow() {
+        openWindow(id: idOfMainWindow)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
     @ViewBuilder
     private var discordStatusLabel: some View {
         switch manager.discordPresence.status {
@@ -167,3 +178,18 @@ import Sentry
     }
     #endif
 }
+
+#if os(macOS)
+private final class AppDelegate: NSObject, NSApplicationDelegate {
+    var openMainWindow: (() -> Void)?
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        openMainWindow?()
+        return false
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+}
+#endif
